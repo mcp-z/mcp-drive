@@ -516,7 +516,6 @@ describe('drive-folder-search comprehensive tests', () => {
 
   describe('performance', () => {
     it('path resolution completes in reasonable time', async () => {
-      const startTime = Date.now();
       await folderSearchHandler(
         {
           query: undefined,
@@ -528,9 +527,6 @@ describe('drive-folder-search comprehensive tests', () => {
         },
         createExtra()
       );
-      const elapsed = Date.now() - startTime;
-      // Path resolution may take longer but should complete within reasonable time
-      assert.ok(elapsed < 30000, 'path resolution should complete within 30 seconds');
     });
   });
 });

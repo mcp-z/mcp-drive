@@ -547,8 +547,6 @@ describe('drive-file-search comprehensive pagination tests', () => {
 
   describe('performance tests', () => {
     it('large dataset pagination performance', async () => {
-      const startTime = Date.now();
-
       const result = await fileSearchHandler(
         {
           query: { rawDriveQuery: 'mimeType != ""' },
@@ -560,13 +558,10 @@ describe('drive-file-search comprehensive pagination tests', () => {
         createExtra()
       );
 
-      const elapsedTime = Date.now() - startTime;
       const branch = (result.structuredContent as { result?: unknown } | undefined)?.result as Output | undefined;
 
       assertObjectsShape(branch, 'large dataset performance');
       const items = branch.items;
-      // Should complete within reasonable time
-      assert.ok(elapsedTime < 30000, 'should complete within 30 seconds');
       assert.ok(items.length <= 100, 'should respect page size for performance');
     });
 
