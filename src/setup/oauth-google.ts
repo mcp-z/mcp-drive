@@ -115,7 +115,7 @@ export async function createOAuthAdapters(config: ServerConfig, deps: OAuthRunti
 
     return {
       primary,
-      middleware: middleware as unknown as AuthMiddleware,
+      middleware,
       accountTools,
       accountPrompts,
       dcrRouter,
@@ -183,5 +183,5 @@ export async function createOAuthAdapters(config: ServerConfig, deps: OAuthRunti
 
   const loopbackRouter = primary instanceof LoopbackOAuthProvider && oauthStaticConfig.redirectUri ? createLoopbackCallbackRouter(primary) : undefined;
 
-  return { primary, middleware: middleware as unknown as AuthMiddleware, accountTools, accountPrompts, loopbackRouter };
+  return { primary, middleware, accountTools, accountPrompts, loopbackRouter };
 }
