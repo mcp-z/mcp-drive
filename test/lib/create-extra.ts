@@ -17,7 +17,7 @@ export type TypedHandler<I> = (input: I, extra: EnrichedExtra) => Promise<CallTo
  * Note: The auth and logger here are just placeholders - the real auth/logger come from
  * the middleware wrapper created in create-middleware.ts
  */
-export function createExtra(): EnrichedExtra {
+export function createExtra(transport: 'stdio' | 'http' = 'stdio'): EnrichedExtra {
   return {
     signal: new AbortController().signal,
     requestId: 'test-request-id',
@@ -29,5 +29,7 @@ export function createExtra(): EnrichedExtra {
       accountId: 'test-account',
     },
     logger: pino({ level: 'silent' }),
+    // What the storage middleware layer records for the transport the server runs on
+    storageContext: { resourceStoreUri: 'file:///unused', transport: transport === 'stdio' ? { type: 'stdio' } : { type: 'http', port: 1 } },
   } as unknown as EnrichedExtra;
 }

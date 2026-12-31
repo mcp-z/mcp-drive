@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.8.0] - 2026-12-31
+
+### Changed
+
+- Running a server with `--auth=dcr` on the internet is not advised yet: a coming release strengthens its sign-in.
+- Over HTTP without `--auth=dcr`, the server refuses to start when `--base-url`, `BASE_URL`, `--redirect-uri` or `REDIRECT_URI` names a host that is not loopback (localhost, 127.0.0.0/8 or ::1); the error says to use `--auth=dcr`.
+
+### Fixed
+
+- **Security:** over HTTP, `file-upload` no longer reads files from the server's disk or fetches from its private network: `file://` sources are refused without revealing whether the file exists, and http(s) links may only reach public addresses (private, loopback, link-local and metadata addresses are refused, including through DNS names and redirects; at most 5 redirects). A connection that drops mid-download now fails the upload.
+- Over stdio, `file://` paths with percent-encoded or Unicode characters (`%20`, `%C3%A9`) now open; names that open today, including ones containing `#`, `?` or `%`, still do.
+
 ## [2.7.4] - 2026-12-29
 
 ### Fixed

@@ -5,6 +5,8 @@ import { stat } from 'fs/promises';
 import { basename, extname, resolve } from 'path';
 import { Readable } from 'stream';
 import type { ReadableStream as NodeReadableStream } from 'stream/web';
+import { fileURLToPath } from 'url';
+import { createPublicOnlyAgents, openHttpSource } from './http-source.ts';
 
 /** Resolved source for an upload URI: a readable stream plus naming/MIME hints */
 export interface FileSource {
@@ -54,31 +56,69 @@ export function guessMimeType(fileName: string): string {
   return MIME_BY_EXTENSION[extname(fileName).toLowerCase()] ?? 'application/octet-stream';
 }
 
+/** Where the server's tools run: a caller over HTTP is not the machine's owner, so it gets no local files and no private network. */
+export type SourceTransport = 'stdio' | 'http';
+
+/** The transport recorded by the storage middleware; absent means HTTP. */
+export function sourceTransport(extra: { storageContext?: { transport?: { type?: string } } }): SourceTransport {
+  return extra.storageContext?.transport?.type === 'stdio' ? 'stdio' : 'http';
+}
+
+/** Local paths a file:// URI can name: the text as written, then as a standard file URL, then percent-decoded (so %20 and Unicode escapes open). */
+function localPathCandidates(fileUri: string): string[] {
+  const rawPath = fileUri.slice('file://'.length);
+  const candidates = [rawPath];
+  try {
+    // The standard form: file:///C:/dir/a%20b.txt on Windows, file:///dir/a%20b.txt elsewhere
+    // (a # or ? would be cut off as a fragment or query, naming a different file)
+    if (!/[#?]/.test(rawPath)) candidates.push(fileURLToPath(fileUri));
+  } catch {
+    // not a standard file URL (a relative path, or a name with # or ? that a URL cannot carry)
+  }
+  try {
+    const decoded = decodeURIComponent(rawPath);
+    if (decoded !== rawPath) candidates.push(decoded);
+  } catch {
+    // malformed escapes such as a literal "100%": only the text as written applies
+  }
+  return candidates.map((candidate) => (candidate.startsWith('/') ? candidate : resolve(candidate)));
+}
+
 /**
  * Get readable stream and metadata from a file URI
  *
- * Memory efficiency:
- * - file:// URIs stream directly from disk
- * - http:// URIs stream directly from response (no temp files!)
+ * Over stdio, file:// URIs stream from disk and http(s) URIs from any host (plain fetch). Over HTTP,
+ * file:// is refused before the disk is touched and http(s) URIs may only reach public addresses.
  *
- * Unlike mcp-sheets' getCsvReadStream, this streams binary content
- * (no text encoding) so arbitrary file types can be uploaded.
+ * Memory efficiency: both kinds stream (no temp files). Unlike mcp-sheets' getCsvReadStream,
+ * this streams binary content (no text encoding) so arbitrary file types can be uploaded.
  *
  * @example
  * ```ts
- * const source = await getFileReadStream('file:///path/to/report.pdf');
+ * const source = await getFileReadStream('file:///path/to/report.pdf', 'stdio');
  * await drive.files.create({
  *   requestBody: { name: source.fileName },
  *   media: { mimeType: guessMimeType(source.fileName), body: source.stream },
  * });
  * ```
  */
-export async function getFileReadStream(fileUri: string): Promise<FileSource> {
+export async function getFileReadStream(fileUri: string, transport: SourceTransport): Promise<FileSource> {
   if (fileUri.startsWith('file://')) {
-    // Local file - stream directly from disk
-    const rawPath = fileUri.slice('file://'.length);
-    const filePath = rawPath.startsWith('/') ? rawPath : resolve(rawPath);
-    const fileSize = (await stat(filePath)).size;
+    if (transport !== 'stdio') throw new Error('file:// sources are not available over HTTP. Use an http(s) link to a public address, or run the server over stdio.');
+
+    let filePath: string | undefined;
+    let fileSize = 0;
+    let firstError: unknown;
+    for (const candidate of localPathCandidates(fileUri)) {
+      try {
+        fileSize = (await stat(candidate)).size;
+        filePath = candidate;
+        break;
+      } catch (error) {
+        firstError ??= error;
+      }
+    }
+    if (filePath === undefined) throw firstError;
     return {
       stream: createReadStream(filePath),
       fileName: basename(filePath),
@@ -87,32 +127,48 @@ export async function getFileReadStream(fileUri: string): Promise<FileSource> {
   }
 
   if (fileUri.startsWith('http://') || fileUri.startsWith('https://')) {
-    // Remote file - stream directly from fetch response
-    const response = await fetch(fileUri);
-    if (!response.ok) {
-      throw new Error(`Failed to fetch file from ${fileUri}: ${response.statusText}`);
-    }
+    if (transport === 'stdio') return fetchLocalSource(fileUri);
 
-    if (!response.body) {
-      throw new Error(`No response body from ${fileUri}`);
-    }
-
-    // Convert web stream to Node.js stream
-    // response.body is ReadableStream<Uint8Array> from fetch API
-    // Cast to Node.js ReadableStream type for compatibility with Readable.fromWeb
-    const stream = Readable.fromWeb(response.body as unknown as NodeReadableStream<Uint8Array>);
-    const contentType = response.headers.get('content-type')?.split(';')[0]?.trim();
-    const contentLength = response.headers.get('content-length');
+    const source = await openHttpSource(fileUri, await createPublicOnlyAgents());
+    const contentType = firstHeader(source.headers['content-type'])?.split(';')[0]?.trim();
+    const contentLength = firstHeader(source.headers['content-length']);
 
     return {
-      stream,
-      fileName: getRemoteFileName(response.headers.get('content-disposition'), fileUri),
+      stream: source.stream,
+      fileName: getRemoteFileName(firstHeader(source.headers['content-disposition']) ?? null, fileUri),
       ...(contentType && { contentType }),
       ...(contentLength && { size: Number.parseInt(contentLength, 10) }),
     };
   }
 
   throw new Error(`Invalid file URI: ${fileUri}. Must start with file://, http://, or https://`);
+}
+
+/** Stdio: the caller owns the machine, so any host is reachable through fetch. */
+async function fetchLocalSource(fileUri: string): Promise<FileSource> {
+  const response = await fetch(fileUri);
+  if (!response.ok) {
+    throw new Error(`Failed to fetch file from ${fileUri}: ${response.statusText}`);
+  }
+
+  if (!response.body) {
+    throw new Error(`No response body from ${fileUri}`);
+  }
+
+  const stream = Readable.fromWeb(response.body as unknown as NodeReadableStream<Uint8Array>);
+  const contentType = response.headers.get('content-type')?.split(';')[0]?.trim();
+  const contentLength = response.headers.get('content-length');
+
+  return {
+    stream,
+    fileName: getRemoteFileName(response.headers.get('content-disposition'), fileUri),
+    ...(contentType && { contentType }),
+    ...(contentLength && { size: Number.parseInt(contentLength, 10) }),
+  };
+}
+
+function firstHeader(value: string | string[] | undefined): string | undefined {
+  return Array.isArray(value) ? value[0] : value;
 }
 
 /** Best-effort file name for a remote source: Content-Disposition, then URL path */

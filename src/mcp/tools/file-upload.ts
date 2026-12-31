@@ -7,11 +7,12 @@ import { drive as driveApi } from '@googleapis/drive';
 import type { CallToolResult } from '@mcp-z/server';
 import { ProtocolError, ProtocolErrorCode } from '@mcp-z/server';
 import { z } from 'zod';
-import { getFileReadStream, guessMimeType } from '../../lib/file-streaming.ts';
+import { getFileReadStream, guessMimeType, sourceTransport } from '../../lib/file-streaming.ts';
 import { googleAuth } from '../../lib/google-auth.ts';
+import type { StorageExtra } from '../../types.ts';
 
 const inputSchema = z.object({
-  sourceUri: z.string().trim().min(1).describe('File URI to upload (file://, http://, https://)'),
+  sourceUri: z.string().trim().min(1).describe('File URI to upload: an http(s) link to a public address, or (stdio only) a file:// path or any http(s) link'),
   name: z.string().trim().min(1).optional().describe('File name in Drive, including extension (defaults to the source file name)'),
   mimeType: z.string().trim().min(1).optional().describe('MIME type, e.g. application/pdf (defaults to the Content-Type header or detection from the file extension)'),
   parentId: z.string().optional().describe('Parent folder ID (omit to upload to My Drive root)'),
@@ -41,7 +42,8 @@ const outputSchema = z.discriminatedUnion('type', [successBranchSchema, AuthRequ
 
 const config = {
   title: 'Upload File',
-  description: 'Upload a file to Google Drive from a file:// or http(s):// URI. Content is streamed from the source (no temp files) in a single multipart request. Returns file ID for use in other operations.',
+  description:
+    'Upload a file to Google Drive from an http(s):// link or, when the server runs over stdio, a file:// path. Over HTTP only public http(s) addresses are accepted: file:// and private or local addresses are refused. Content is streamed from the source (no temp files) in a single multipart request. Returns file ID for use in other operations.',
   inputSchema,
   outputSchema: z.object({
     result: outputSchema,
@@ -52,7 +54,7 @@ const config = {
 export type Input = z.infer<typeof inputSchema>;
 export type Output = z.infer<typeof outputSchema>;
 
-async function handler({ sourceUri, name, mimeType, parentId, description }: Input, extra: EnrichedExtra): Promise<CallToolResult> {
+async function handler({ sourceUri, name, mimeType, parentId, description }: Input, extra: EnrichedExtra & Partial<StorageExtra>): Promise<CallToolResult> {
   const logger = extra.logger;
   logger.info('drive.file.upload called', {
     sourceUri,
@@ -61,10 +63,9 @@ async function handler({ sourceUri, name, mimeType, parentId, description }: Inp
   });
 
   try {
+    // Stream source content directly from URI (no temp files); refused sources fail before any Drive call
+    const source = await getFileReadStream(sourceUri, sourceTransport(extra));
     const drive = driveApi({ version: 'v3', auth: googleAuth(extra.authContext.auth) });
-
-    // Stream source content directly from URI (no temp files)
-    const source = await getFileReadStream(sourceUri);
     const finalName = name || source.fileName;
     const finalMimeType = mimeType || source.contentType || guessMimeType(finalName);
 
