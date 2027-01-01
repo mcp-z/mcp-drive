@@ -14,21 +14,22 @@
 <section class="tsd-panel">
 <ul class="tsd-signatures">
 <li class="">
-<div class="tsd-signature tsd-anchor-link" id="createoauthadapters"><span class="tsd-kind-call-signature">createOAuthAdapters</span><span class="tsd-signature-symbol">(</span><br/>    <span class="tsd-kind-parameter">config</span><span class="tsd-signature-symbol">:</span> <a href="../interfaces/ServerConfig.html" class="tsd-signature-type tsd-kind-interface">ServerConfig</a><span class="tsd-signature-symbol">,</span><br/>    <span class="tsd-kind-parameter">deps</span><span class="tsd-signature-symbol">:</span> <a href="../interfaces/setup.OAuthRuntimeDeps.html" class="tsd-signature-type tsd-kind-interface">OAuthRuntimeDeps</a><span class="tsd-signature-symbol">,</span><br/>    <span class="tsd-kind-parameter">baseUrl</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">,</span><br/><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><a href="../interfaces/setup.OAuthAdapters.html" class="tsd-signature-type tsd-kind-interface">OAuthAdapters</a><span class="tsd-signature-symbol">&gt;</span><a href="#createoauthadapters" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></div>
+<div class="tsd-signature tsd-anchor-link" id="createoauthadapters"><span class="tsd-kind-call-signature">createOAuthAdapters</span><span class="tsd-signature-symbol">(</span><br/>    <span class="tsd-kind-parameter">config</span><span class="tsd-signature-symbol">:</span> <a href="../types/ServerConfig.html" class="tsd-signature-type tsd-kind-type-alias">ServerConfig</a><span class="tsd-signature-symbol">,</span><br/>    <span class="tsd-kind-parameter">deps</span><span class="tsd-signature-symbol">:</span> <a href="../interfaces/setup.OAuthRuntimeDeps.html" class="tsd-signature-type tsd-kind-interface">OAuthRuntimeDeps</a><span class="tsd-signature-symbol">,</span><br/>    <span class="tsd-kind-parameter">baseUrl</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">,</span><br/><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><a href="../interfaces/setup.OAuthAdapters.html" class="tsd-signature-type tsd-kind-interface">OAuthAdapters</a><span class="tsd-signature-symbol">&gt;</span><a href="#createoauthadapters" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></div>
 <div class="tsd-description">
-<div class="tsd-comment tsd-typography"><p>Create Drive OAuth adapters based on transport configuration</p>
-<p>Returns primary adapter (loopback or service account), pre-configured middleware,
+<div class="tsd-comment tsd-typography"><p>Create Drive OAuth adapters based on transport and auth configuration.</p>
+<p>Returns primary adapter (loopback, service account or authorization server), pre-configured middleware,
 auth email provider, and pre-selected account tools based on auth mode.</p>
 <p>Primary adapter selection is based on auth mode:</p>
 <ul>
 <li>'loopback-oauth': LoopbackOAuthProvider (interactive OAuth with token storage)</li>
 <li>'service-account': ServiceAccountProvider (JWT-based authentication)</li>
+<li>'authorization-server': AuthorizationServerProvider (delegated sign-in with RFC 9728 metadata)</li>
 </ul>
 </div>
 <div class="tsd-parameters">
 <h4 class="tsd-parameters-title">Parameters</h4>
 <ul class="tsd-parameter-list">
-<li><span><span class="tsd-kind-parameter">config</span>: <a href="../interfaces/ServerConfig.html" class="tsd-signature-type tsd-kind-interface">ServerConfig</a></span>
+<li><span><span class="tsd-kind-parameter">config</span>: <a href="../types/ServerConfig.html" class="tsd-signature-type tsd-kind-type-alias">ServerConfig</a></span>
 <div class="tsd-comment tsd-typography"><p>Server configuration (transport + auth settings)</p>
 </div></li>
 <li><span><span class="tsd-kind-parameter">deps</span>: <a href="../interfaces/setup.OAuthRuntimeDeps.html" class="tsd-signature-type tsd-kind-interface">OAuthRuntimeDeps</a></span>
@@ -42,7 +43,7 @@ auth email provider, and pre-selected account tools based on auth mode.</p>
 <h4 class="tsd-anchor-link" id="throws">Throws<a href="#throws" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h4><p>Error if service account mode but no key file provided</p>
 </div></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/mcp-z/mcp-drive/blob/0487a8b0ea26c7a40651153cedeca2c2d05f4f2b/src/setup/oauth-google.ts#L58">setup/oauth-google.ts:58</a></li></ul></aside></div></li></ul></section></div>
+<li>Defined in <a href="https://github.com/mcp-z/mcp-drive/blob/2ed5936a889f62ed7e6664476b0fa7b9b01bd339/src/setup/oauth-google.ts#L61">setup/oauth-google.ts:61</a></li></ul></aside></div></li></ul></section></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-navigation settings">
