@@ -181,6 +181,17 @@ describe('setup.parseConfig', () => {
     assert.strictEqual(config.logLevel, 'info');
   });
 
+  it('refuses an argument without a value', () => {
+    for (const name of ['log-level', 'resource-store-uri', 'base-url']) {
+      for (const args of [[`--${name}=`], [`--${name}`], [`--${name}`, '--headless']]) assert.throws(() => setup.parseConfig(args, { GOOGLE_CLIENT_ID: 'x' }), new RegExp(`--${name} is empty or has no value`));
+    }
+  });
+
+  it('takes empty environment variables as not set', () => {
+    const env = { GOOGLE_CLIENT_ID: 'x' };
+    assert.deepStrictEqual(setup.parseConfig(['--port=3000'], { ...env, LOG_LEVEL: '', RESOURCE_STORE_URI: '', BASE_URL: '' }), setup.parseConfig(['--port=3000'], env));
+  });
+
   it('parses LOG_LEVEL from env', () => {
     const config = setup.parseConfig([], {
       GOOGLE_CLIENT_ID: 'test-client-id',

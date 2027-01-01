@@ -1,11 +1,19 @@
 # Changelog
 
+## [2.9.1] - 2026-12-31
+
+### Fixed
+
+- Empty `RESOURCE_STORE_URI`, `LOG_LEVEL` and `BASE_URL` are taken as not set.
+- `--log-level` and `--resource-store-uri` without a value are refused. Before, a following option could be taken as the value.
+
 ## [2.9.0] - 2026-12-31
 
 ### Breaking
 
 - The built-in sign-in server is gone: `--auth=dcr`, `--dcr-mode`, `--dcr-store-uri` and `--dcr-verify-url` (`DCR_MODE`, `DCR_STORE_URI`, `DCR_VERIFY_URL`). Each now stops the server, in every auth mode, with a message pointing to `--auth=authorization-server`.
 - `--redirect-uri` and `REDIRECT_URI` now stop a server that runs over stdio, where they never had an effect.
+- The settings listed under Added stop the server when they are set without `--auth=authorization-server` (with `@mcp-z/oauth` 3.0.1 or older, also when they are set to an empty value). `--auth` and `--base-url` without a value now stop it too, in every mode.
 - For programs that import this package: `ServerConfig` is a union on `auth` and has no `dcrConfig`; `createDcrStore`, `dcrStore` and `dcrRouter` are gone.
 - Requires `@mcp-z/oauth` and `@mcp-z/oauth-google` 3.
 
