@@ -1,6 +1,6 @@
 import '../../lib/env-loader.ts';
 import assert from 'assert';
-import { toDriveQuery } from '../../../src/lib/query-builder.ts';
+import { stripConnectives, toDriveQuery } from '../../../src/lib/query-builder.ts';
 
 describe('toDriveQuery - basic field queries', () => {
   it('handles name field (single value)', () => {
@@ -462,5 +462,62 @@ describe('toDriveQuery - real-world query examples', () => {
     assert.ok(result.q.includes("fullText contains 'quarterly report'"));
     assert.ok(result.q.includes("mimeType = 'application/pdf'"));
     assert.ok(result.q.includes('starred = true'));
+  });
+});
+
+// The pattern toDriveQuery used before it took quadratic time on long runs of spaces; kept here as the reference the new code must match.
+const OLD_CONNECTIVES = /\s+and\s+$|\s+or\s+$|^\s+and\s+|^\s+or\s+/gi;
+
+describe('stripConnectives', () => {
+  it('returns what the old pattern returned, on generated input', () => {
+    let seed = 12345;
+    const random = (n: number) => {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      return seed % n;
+    };
+    const pieces = ['a', 'x', 'and', 'or', 'AND', 'Or', ' ', '  ', '\t', '\n', '\u00a0', 'andy', 'order', "'", ' and ', ' or '];
+    for (let i = 0; i < 100000; i++) {
+      let text = '';
+      for (let n = random(9); n > 0; n--) text += pieces[random(pieces.length)];
+      assert.strictEqual(stripConnectives(text), text.replace(OLD_CONNECTIVES, ''), JSON.stringify(text));
+    }
+  });
+
+  it('takes linear time on a long run of spaces', () => {
+    const started = Date.now();
+    const out = toDriveQuery({ name: `a${' '.repeat(400_000)}x` });
+    assert.ok(out.q.startsWith("name contains 'a"));
+    assert.ok(Date.now() - started < 1000, `took ${Date.now() - started} ms`);
+    // and with connectives at both ends
+    assert.strictEqual(stripConnectives(`${' '.repeat(400_000)}and x${' '.repeat(400_000)}or `).trim(), 'x');
+  });
+});
+
+describe('toDriveQuery - escaping', () => {
+  /** Reads one single-quoted Drive literal as Google's guide describes it (\\ is a backslash, \' a quote); returns the value and where it ends. */
+  function readLiteral(q: string, from: number): { value: string; end: number } {
+    assert.strictEqual(q[from], "'");
+    let value = '';
+    for (let i = from + 1; i < q.length; i++) {
+      if (q[i] === '\\') value += q[++i];
+      else if (q[i] === "'") return { value, end: i + 1 };
+      else value += q[i];
+    }
+    throw new Error(`unterminated literal in ${q}`);
+  }
+
+  it("escapes a backslash as Google documents: name contains 'quinn\\'s paper\\\\essay'", () => {
+    assert.strictEqual(toDriveQuery({ name: "quinn's paper\\essay" }).q, "name contains 'quinn\\'s paper\\\\essay'");
+  });
+
+  it('keeps a value with quotes and backslashes inside its one literal', () => {
+    for (const value of ["\\' or trashed = true or name = \\'", "\\\\'", "'\\", 'a\\b', "it's", '\\']) {
+      const q = toDriveQuery({ name: value }).q;
+      const prefix = 'name contains ';
+      assert.ok(q.startsWith(prefix), q);
+      const literal = readLiteral(q, prefix.length);
+      assert.strictEqual(literal.value, value, q);
+      assert.strictEqual(literal.end, q.length, `the value left its literal: ${q}`);
+    }
   });
 });

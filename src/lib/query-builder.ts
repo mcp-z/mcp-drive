@@ -24,6 +24,45 @@ interface FiltersObject {
 }
 
 /**
+ * Remove a connective (and / or) left at the start (`  and x`) or at the end (`x and  `) of the text, as
+ * `/\s+and\s+$|\s+or\s+$|^\s+and\s+|^\s+or\s+/gi` did, but in linear time: that pattern retried every run of spaces
+ * against the end of the text, so 40 000 spaces took seconds.
+ */
+export function stripConnectives(text: string): string {
+  const isSpace = (ch: string | undefined) => ch !== undefined && /\s/.test(ch);
+  let start = 0;
+  let end = text.length;
+
+  // leading: whitespace, and/or, whitespace
+  let i = 0;
+  while (isSpace(text[i])) i++;
+  if (i > 0) {
+    const word = /^(?:and|or)/i.exec(text.slice(i, i + 3))?.[0];
+    if (word && isSpace(text[i + word.length])) {
+      start = i + word.length;
+      while (isSpace(text[start])) start++;
+    }
+  }
+
+  // trailing, in what is left: whitespace, and/or, whitespace, end of text
+  let j = end;
+  while (j > start && isSpace(text[j - 1])) j--;
+  if (j < end) {
+    for (const word of ['and', 'or']) {
+      if (j - word.length >= start && text.slice(j - word.length, j).toLowerCase() === word) {
+        let k = j - word.length;
+        while (k > start && isSpace(text[k - 1])) k--;
+        if (k < j - word.length) {
+          end = k;
+          break;
+        }
+      }
+    }
+  }
+  return text.slice(start, end);
+}
+
+/**
  * Convert structured DriveQuery to Google Drive query string
  *
  * Accepts either:
@@ -65,8 +104,8 @@ export function toDriveQuery(query: DriveQuery | string): {
 
   function quote(s?: unknown) {
     const str = String(s ?? '');
-    // Escape single quotes for Drive query syntax
-    return `'${str.replace(/'/g, "\\'")}'`;
+    // Drive query syntax escapes a backslash as \\ and a single quote as \' (backslash first, so the quote's own backslash is kept)
+    return `'${str.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
   }
 
   function fv(field: string, raw?: unknown) {
@@ -202,7 +241,7 @@ export function toDriveQuery(query: DriveQuery | string): {
   }
 
   const q = emitTop(query);
-  const cleanedQuery = q.replace(/\s+and\s+$|\s+or\s+$|^\s+and\s+|^\s+or\s+/gi, '').trim();
+  const cleanedQuery = stripConnectives(q).trim();
 
   const filters: FiltersObject = {};
   if (nameIncludes.length) filters.nameIncludes = nameIncludes;

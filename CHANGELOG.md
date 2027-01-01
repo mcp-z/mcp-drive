@@ -1,5 +1,34 @@
 # Changelog
 
+## [2.9.0] - 2026-12-31
+
+### Breaking
+
+- The built-in sign-in server is gone: `--auth=dcr`, `--dcr-mode`, `--dcr-store-uri` and `--dcr-verify-url` (`DCR_MODE`, `DCR_STORE_URI`, `DCR_VERIFY_URL`). Each now stops the server, in every auth mode, with a message pointing to `--auth=authorization-server`.
+- `--redirect-uri` and `REDIRECT_URI` now stop a server that runs over stdio, where they never had an effect.
+- For programs that import this package: `ServerConfig` is a union on `auth` and has no `dcrConfig`; `createDcrStore`, `dcrStore` and `dcrRouter` are gone.
+- Requires `@mcp-z/oauth` and `@mcp-z/oauth-google` 3.
+
+### Added
+
+- `--auth=authorization-server` (HTTP only): your own authorization server signs people in, and each person's tools run with their own Google access. Settings: `--authorization-server-url`, `--authorization-server-client-id`, `AUTHORIZATION_SERVER_CLIENT_SECRET` (environment only), and optionally `--authorization-server-audience`, `--token-exchange-url`, `--token-exchange-params` and `--token-exchange-token-field`. The README has the setup.
+
+### Fixed
+
+- A link whose server drops the connection mid-download now fails `file-upload` promptly, over stdio and HTTP. The 2.8.0 entry saying so did not hold for the tool: over stdio the server stopped, and over HTTP the upload stalled. The request to Google is now abandoned, so no partial file is stored.
+- Links are requested with the same `user-agent` and `accept` headers Node's fetch sends, also after a redirect. 2.8.0 sent neither, and sites that refuse clients without a user agent (for example `https://api.github.com/zen`) answered 403.
+- Links stored compressed (`Content-Encoding` gzip, x-gzip, deflate or br) are now stored decoded on both transports (over HTTP, 2.8.0 stored them compressed); any other encoding, or several at once, fails the upload instead of storing the wrong bytes.
+- Cancelling a `file-upload` call before the link has answered now ends the request at once, redirects included: over stdio, and over HTTP with the 2026-07-28 revision. Over HTTP, a client of an earlier revision ends it by disconnecting. Before, the connection stayed open until the idle limit.
+- A link that answers with an error status and an error page that never ends is no longer downloaded after the upload has failed: the connection is closed.
+- `files-search` and `folder-search`: a value containing a backslash is now escaped as Drive documents, so it matches the name it names. Before, a value such as `\' or trashed = true or name = \'` changed the query (wrong results; a raw Drive query was already available to the same caller).
+- A long run of spaces in a search value no longer takes seconds of CPU.
+- README: the `call-tool` example works, and the start-up rule names all four settings.
+
+### Changed
+
+- A link that sends nothing for 5 minutes (before its headers, or between chunks) is abandoned; a large slow file still completes. Cancelling the call (or disconnecting, for 2025 clients over HTTP), or a failed upload, stops the download. There is no size limit.
+- Over stdio, links are fetched the same way as over HTTP (at most 5 redirects), but still from any host.
+
 ## [2.8.0] - 2026-12-31
 
 ### Changed

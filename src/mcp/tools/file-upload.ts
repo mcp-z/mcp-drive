@@ -5,10 +5,10 @@ const { AuthRequiredBranchSchema } = schemas;
 
 import { drive as driveApi } from '@googleapis/drive';
 import type { CallToolResult } from '@mcp-z/server';
-import { ProtocolError, ProtocolErrorCode } from '@mcp-z/server';
+import { type FileSource, openFileSource, ProtocolError, ProtocolErrorCode } from '@mcp-z/server';
 import { z } from 'zod';
-import { getFileReadStream, guessMimeType, sourceTransport } from '../../lib/file-streaming.ts';
 import { googleAuth } from '../../lib/google-auth.ts';
+import { guessMimeType } from '../../lib/guess-mime-type.ts';
 import type { StorageExtra } from '../../types.ts';
 
 const inputSchema = z.object({
@@ -62,26 +62,52 @@ async function handler({ sourceUri, name, mimeType, parentId, description }: Inp
     parentId: parentId || 'root',
   });
 
+  // One controller ends the request to Google when the source breaks or the caller cancels; the source is destroyed when the call fails or is cancelled
+  const abort = new AbortController();
+  let source: FileSource | undefined;
+  let sourceError: Error | undefined;
+  const onCancel = () => {
+    sourceError ??= new Error('upload cancelled');
+    source?.stream.destroy(sourceError);
+    abort.abort();
+  };
+  // The SDK's abort signal for this request: it fires when the caller cancels or disconnects
+  const requestSignal = extra.mcpReq?.signal;
+  if (requestSignal?.aborted) onCancel();
+  else requestSignal?.addEventListener('abort', onCancel, { once: true });
+
   try {
     // Stream source content directly from URI (no temp files); refused sources fail before any Drive call
-    const source = await getFileReadStream(sourceUri, sourceTransport(extra));
+    // Only a server run over stdio is on the machine's owner's side: anything else, a missing transport included, gets no local files and no private network
+    const stdio = extra.storageContext?.transport?.type === 'stdio';
+    source = await openFileSource(sourceUri, { allowLocalFiles: stdio, allowPrivateAddresses: stdio, signal: requestSignal });
+    const stream = source.stream;
+    // The Google client does not pass a body error on, so the request would stall: abort it instead
+    stream.on('error', (error: Error) => {
+      sourceError ??= error;
+      abort.abort();
+    });
+    if (abort.signal.aborted) stream.destroy(sourceError);
     const drive = driveApi({ version: 'v3', auth: googleAuth(extra.authContext.auth) });
     const finalName = name || source.fileName;
     const finalMimeType = mimeType || source.contentType || guessMimeType(finalName);
 
     // Create the file with streamed content (multipart upload; the client pipes the
     // stream body through without buffering it into memory)
-    const response = await drive.files.create({
-      requestBody: {
-        name: finalName,
-        mimeType: finalMimeType,
-        parents: parentId ? [parentId] : null,
-        ...(description && { description }),
+    const response = await drive.files.create(
+      {
+        requestBody: {
+          name: finalName,
+          mimeType: finalMimeType,
+          parents: parentId ? [parentId] : null,
+          ...(description && { description }),
+        },
+        media: { mimeType: finalMimeType, body: source.stream },
+        supportsAllDrives: true,
+        fields: 'id,name,mimeType,size,md5Checksum,sha256Checksum,webViewLink,parents',
       },
-      media: { mimeType: finalMimeType, body: source.stream },
-      supportsAllDrives: true,
-      fields: 'id,name,mimeType,size,md5Checksum,sha256Checksum,webViewLink,parents',
-    });
+      { signal: abort.signal }
+    );
 
     const res = response.data;
     const id = res.id ?? '';
@@ -157,7 +183,10 @@ async function handler({ sourceUri, name, mimeType, parentId, description }: Inp
       ],
       structuredContent: { result },
     };
-  } catch (error) {
+  } catch (caught) {
+    // An aborted request says only that it was aborted: the reason is the source's error or the cancellation
+    const error = sourceError ?? caught;
+    source?.stream.destroy();
     const message = error instanceof Error ? error.message : String(error);
     logger.error('drive.file.upload error', { error: message });
 
@@ -165,6 +194,8 @@ async function handler({ sourceUri, name, mimeType, parentId, description }: Inp
     throw new ProtocolError(ProtocolErrorCode.InternalError, `Error uploading file: ${message}`, {
       stack: error instanceof Error ? error.stack : undefined,
     });
+  } finally {
+    requestSignal?.removeEventListener('abort', onCancel);
   }
 }
 

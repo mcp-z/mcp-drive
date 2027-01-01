@@ -1,6 +1,6 @@
 import { AccountServer } from '@mcp-z/oauth';
-import type { CachedToken } from '@mcp-z/oauth-google';
-import { createDcrRouter, createLoopbackCallbackRouter, DcrOAuthProvider, DcrTokenVerifier, LoopbackOAuthProvider, ServiceAccountProvider } from '@mcp-z/oauth-google';
+import type { AuthorizationServerBearerAuth, CachedToken } from '@mcp-z/oauth-google';
+import { AuthorizationServerProvider, createLoopbackCallbackRouter, LoopbackOAuthProvider, ServiceAccountProvider } from '@mcp-z/oauth-google';
 import type { Logger, PromptModule, ToolModule } from '@mcp-z/server';
 import type { Router } from 'express';
 import type { Keyv } from 'keyv';
@@ -13,7 +13,6 @@ import type { ServerConfig } from '../types.ts';
 export interface OAuthRuntimeDeps {
   logger: Logger;
   tokenStore: Keyv<CachedToken>;
-  dcrStore?: Keyv<unknown>;
 }
 
 /**
@@ -30,25 +29,29 @@ export interface AuthMiddleware {
  * Result of OAuth adapter creation
  */
 export interface OAuthAdapters {
-  primary: LoopbackOAuthProvider | ServiceAccountProvider | DcrOAuthProvider;
+  primary: LoopbackOAuthProvider | ServiceAccountProvider | AuthorizationServerProvider;
   middleware: AuthMiddleware;
   accountTools: ToolModule[];
   accountPrompts: PromptModule[];
-  dcrRouter?: Router;
-  /** Bearer gate for '/mcp' in DCR mode: every request is verified against this server's /oauth/verify. */
-  bearerAuth?: { verifier: DcrTokenVerifier; resourceMetadataUrl: string };
+  /** Bearer gate for '/mcp' in authorization-server mode, always with expectedResource. */
+  bearerAuth?: AuthorizationServerBearerAuth;
+  /** RFC 9728 protected resource metadata document and paths in authorization-server mode. */
+  protectedResourceMetadata?: ReturnType<AuthorizationServerProvider['protectedResourceMetadata']>;
+  /** Looks up the authorization server at HTTP startup so misconfiguration fails fast. */
+  start?: () => Promise<void>;
   loopbackRouter?: Router;
 }
 
 /**
- * Create Drive OAuth adapters based on transport configuration
+ * Create Drive OAuth adapters based on transport and auth configuration.
  *
- * Returns primary adapter (loopback or service account), pre-configured middleware,
+ * Returns primary adapter (loopback, service account or authorization server), pre-configured middleware,
  * auth email provider, and pre-selected account tools based on auth mode.
  *
  * Primary adapter selection is based on auth mode:
  * - 'loopback-oauth': LoopbackOAuthProvider (interactive OAuth with token storage)
  * - 'service-account': ServiceAccountProvider (JWT-based authentication)
+ * - 'authorization-server': AuthorizationServerProvider (delegated sign-in with RFC 9728 metadata)
  *
  * @param config - Server configuration (transport + auth settings)
  * @param deps - Runtime dependencies (logger, tokenStore, etc.)
@@ -56,7 +59,25 @@ export interface OAuthAdapters {
  * @throws Error if service account mode but no key file provided
  */
 export async function createOAuthAdapters(config: ServerConfig, deps: OAuthRuntimeDeps, baseUrl?: string): Promise<OAuthAdapters> {
-  const { logger, tokenStore, dcrStore } = deps;
+  const { logger, tokenStore } = deps;
+
+  if (config.auth === 'authorization-server') {
+    logger.debug('Creating authorization-server provider', { service: config.name });
+    const primary = new AuthorizationServerProvider({
+      authorizationServer: config.authorizationServer,
+      logger,
+    });
+    return {
+      primary,
+      middleware: primary.authMiddleware(),
+      accountTools: [],
+      accountPrompts: [],
+      bearerAuth: primary.bearerAuth(),
+      protectedResourceMetadata: primary.protectedResourceMetadata(),
+      start: () => primary.start(),
+    };
+  }
+
   const resolvedBaseUrl = baseUrl ?? config.baseUrl;
   const oauthStaticConfig = {
     service: config.name,
@@ -71,60 +92,7 @@ export async function createOAuthAdapters(config: ServerConfig, deps: OAuthRunti
   };
 
   // Create primary adapter based on auth mode
-  let primary: LoopbackOAuthProvider | ServiceAccountProvider | DcrOAuthProvider;
-
-  // DCR mode - Dynamic Client Registration with HTTP-only support
-  if (oauthStaticConfig.auth === 'dcr') {
-    logger.debug('Creating DCR provider', { service: oauthStaticConfig.service });
-
-    // DCR requires dcrStore and baseUrl
-    if (!dcrStore) {
-      throw new Error('DCR mode requires dcrStore to be configured');
-    }
-    if (!oauthStaticConfig.baseUrl) {
-      throw new Error('DCR mode requires baseUrl to be configured');
-    }
-
-    // Create DcrOAuthProvider (stateless provider that receives tokens from verification context)
-    primary = new DcrOAuthProvider({
-      clientId: oauthStaticConfig.clientId,
-      ...(oauthStaticConfig.clientSecret && { clientSecret: oauthStaticConfig.clientSecret }),
-      scope: oauthStaticConfig.scope,
-      verifyEndpoint: `${oauthStaticConfig.baseUrl}/oauth/verify`,
-      logger,
-    });
-
-    // Create DCR OAuth router with authorization server endpoints
-    const dcrRouter = createDcrRouter({
-      store: dcrStore,
-      issuerUrl: oauthStaticConfig.baseUrl,
-      baseUrl: oauthStaticConfig.baseUrl,
-      scopesSupported: oauthStaticConfig.scope.split(' '),
-      clientConfig: {
-        clientId: oauthStaticConfig.clientId,
-        ...(oauthStaticConfig.clientSecret && { clientSecret: oauthStaticConfig.clientSecret }),
-      },
-    });
-
-    // DCR uses bearer token authentication with middleware validation
-    const middleware = primary.authMiddleware();
-
-    // No account management tools for DCR
-    const accountTools: ToolModule[] = [];
-    const accountPrompts: PromptModule[] = [];
-
-    return {
-      primary,
-      middleware,
-      accountTools,
-      accountPrompts,
-      dcrRouter,
-      bearerAuth: {
-        verifier: new DcrTokenVerifier(`${oauthStaticConfig.baseUrl}/oauth/verify`),
-        resourceMetadataUrl: `${oauthStaticConfig.baseUrl}/.well-known/oauth-protected-resource/mcp`,
-      },
-    };
-  }
+  let primary: LoopbackOAuthProvider | ServiceAccountProvider;
 
   if (config.auth === 'service-account') {
     // Service account mode - JWT-based authentication
